@@ -1,0 +1,4 @@
+interface:
+  display_name: "Spectroscopy Acquisition"
+  short_description: "Build and test spectroscopy scan software offline"
+  default_prompt: "Use $spectroscopy-acquisition to design a simulated spectral scan and test that invalid data never enter the results."
