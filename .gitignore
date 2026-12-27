@@ -1,0 +1,6 @@
+__pycache__/
+/skills/spectroscopy-acquisition/assets/cw/
+/skills/spectroscopy-acquisition/assets/paired/
+/skills/spectroscopy-acquisition/assets/lost/
+/skills/spectroscopy-acquisition/assets/sim-runs/
+/skills/spectroscopy-acquisition/assets/partial-*.csv

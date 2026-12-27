@@ -52,6 +52,7 @@ class Frame:
 class Bench(Protocol):
     """Single owner. A real adapter needs separate lab-specific authorization and acceptance."""
     source: str
+    wavelength_nm: tuple[float, ...]
     def preflight(self, plan: Plan) -> None: ...
     def position(self, gate_v: float, delay_ps: float, stop: Event) -> tuple[float, float]: ...
     def capture(self, ticket: str, state: str, stop: Event) -> Frame: ...
@@ -69,6 +70,7 @@ def check(stop):
 
 class Simulated:
     source = "synthetic"
+    wavelength_nm = tuple(700.0 + i for i in range(51))
 
     def preflight(self, plan):
         if any(abs(v) > 1 for v in plan.gate_v) or any(abs(t) > 100 for t in plan.delay_ps):
@@ -81,7 +83,7 @@ class Simulated:
 
     def capture(self, ticket, state, stop):
         check(stop)
-        axis = tuple(700.0 + i for i in range(51))
+        axis = self.wavelength_nm
         amplitude = 1000 * (1 + 0.2 * self.gate)
         change = 0.02 * math.exp(-abs(self.delay) / 5) if state == "on" else 0
         y = tuple((50 + amplitude * math.exp(-((w - 724) / 6)**2)) * (1 + change) for w in axis)
@@ -102,6 +104,8 @@ def verified_file(batch_dir, expected_leaf, reported):
 
 
 def numeric_snapshot(values):
+    if type(values) not in (tuple, list):
+        raise ValueError("expected a numeric list or tuple")
     values = tuple(values)
     if any(type(v) not in (float, int) or not math.isfinite(v) for v in values):
         raise ValueError("expected finite Python numbers")
@@ -144,8 +148,7 @@ def save(path, data):
     os.replace(temp, path)
 
 
-def acquire(folder, plan, bench, stop, metadata):
-    axis = None
+def acquire(folder, plan, bench, stop, metadata, axis):
     states = ("cw",) if plan.mode == "cw" else ("off", "on")
     quantity = "counts" if plan.mode == "cw" else "delta_R_over_R"
     with (folder / "spectra.csv").open("x", encoding="utf-8", newline="") as stream:
@@ -163,8 +166,9 @@ def acquire(folder, plan, bench, stop, metadata):
                 ticket = f"{folder.name}-{p}-{i}"
                 frame = bench.capture(ticket, state, stop)
                 check(stop)
+                if bench.source != metadata["source"]:
+                    raise ValueError("source changed during acquisition")
                 frame = validate_frame(frame, ticket, state, axis)
-                axis = frame.wavelength_nm
                 frames.append(frame)
             signal = list(reduce_point(frames, plan))
             if any(v is not None and not math.isfinite(v) for v in signal):
@@ -178,34 +182,56 @@ def acquire(folder, plan, bench, stop, metadata):
                 out.writerow(["point", "gate_index", "delay_index", "gate_v", "delay_ps", "quantity", "source", "run", *[f"{v} nm" for v in axis]])
             out.writerow([p, g, t, *target, quantity, metadata["source"], folder.name, *signal])
             stream.flush()
+        os.fsync(stream.fileno())
 
 
 def run(root, plan, bench, stop):
     plan.validate()
     check(stop)
-    bench.preflight(plan)  # Read-only. A driver must release any temporary handles itself.
+    # Read-only. Adapters must release preflight handles and signal failure by raising.
+    if bench.preflight(plan) is not None:
+        raise ValueError("preflight must return None on success")
+    source = bench.source
+    if type(source) is not str or not source.isascii() or not source.isidentifier():
+        raise ValueError("source must be an ASCII identifier")
+    axis = numeric_snapshot(bench.wavelength_nm)
+    if not axis or any(a >= b for a, b in zip(axis, axis[1:])):
+        raise ValueError("invalid expected wavelength grid")
     check(stop)
     folder = Path(root) / uuid4().hex
     folder.mkdir(parents=True, exist_ok=False)
-    source = getattr(bench, "source", "unknown")
     metadata = dict(source=source, schema_version=1, run=folder.name)
     save(folder / "plan.json", {**metadata, **asdict(plan)})
     # Only a final marker authorizes downstream consumers to count a complete run.
+    publishing = False
     try:
         errors = []
         try:
-            acquire(folder, plan, bench, stop, metadata)
+            acquire(folder, plan, bench, stop, metadata, axis)
         except BaseException as exc:
             errors.append(exc)
-        try:
-            bench.finish()
-        except BaseException as exc:
-            errors.append(exc)
+        finally:
+            try:
+                if bench.finish() is not None:
+                    raise ValueError("finish must return None on success")
+            except BaseException as exc:
+                errors.append(exc)
         if errors:
             raise BaseExceptionGroup("acquisition or cleanup failed", errors)
         check(stop)
+        publishing = True
         save(folder / "complete.json", {**metadata, "points": len(plan.delay_ps)*len(plan.gate_v)})
     except BaseException as exc:
+        if publishing:
+            try:
+                (folder / "complete.json").stat()
+            except FileNotFoundError:
+                pass
+            except OSError as error:
+                exc.add_note(f"completion status unknown: {error}")
+                raise exc
+            else:
+                raise  # Interrupt after the atomic commit. Preserve the original status.
         import traceback
         try:
             save(folder / "incomplete.json", {**metadata, "reason": "".join(traceback.format_exception(exc))})

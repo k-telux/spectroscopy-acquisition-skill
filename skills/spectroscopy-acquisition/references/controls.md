@@ -4,7 +4,7 @@
 
 An application can keep a registry of experiment capabilities, build a fresh set of adapters for the selected experiment, then run one worker. Typical layers are a setup editor, a frozen plan, an experiment runner, typed device adapters, pure reduction functions, a run store and GUI event consumers. A simulated adapter obeys the same method contracts and can inject a fault on a selected call. For an existing program, map these responsibilities to current code before adding files.
 
-Keep draft settings separate from the active snapshot. Import edits a draft. Save validates the entire draft. Apply only as a complete revision. Invalidate initialization and wiring confirmation after relevant changes. Never restore active outputs from a saved session.
+Keep draft settings separate from the active snapshot. Import edits a draft. Save validates the entire draft. Apply only as a complete revision. Invalidate initialization and wiring confirmation after relevant changes. Never restore active outputs from a saved session. Bind a movement confirmation to device identity, reference and absolute target. Refuse motion if any of these change. An unknown motor position stays unknown across page changes and reconnects until an operator verifies the reference.
 
 **State transitions**
 

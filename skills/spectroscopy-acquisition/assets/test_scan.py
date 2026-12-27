@@ -1,12 +1,16 @@
 import csv
 import json
+import os
 import tempfile
+from contextlib import chdir, redirect_stdout
+from io import StringIO
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
+import demo
 import scan
 
 
@@ -77,6 +81,7 @@ class TestScan(unittest.TestCase):
         self.assertFalse(list(self.root.rglob("complete.json")))
 
     def test_reused_sdk_buffer(self):
+        self.dev.wavelength_nm = (700.,)
         buffer = [0.]
         def capture(ticket, state, stop):
             buffer[0] = 100. if state == "off" else 110.
@@ -95,11 +100,114 @@ class TestScan(unittest.TestCase):
                 self.start(gate_v=(0.,), delay_ps=(0.,))
         self.assertFalse(list(self.root.rglob("complete.json")))
 
+    def test_bad_adapter_contract(self):
+        for source in (None, "", "=1", "bad\nsource"):
+            with patch.object(self.dev, "source", source), self.assertRaises(ValueError):
+                self.start()
+        with patch.object(self.dev, "preflight", return_value=False), self.assertRaises(ValueError):
+            self.start()
+        self.assertFalse(list(self.root.iterdir()))
+        with patch.object(self.dev, "finish", return_value=False), self.assertRaises(ExceptionGroup):
+            self.start()
+        self.assertFalse(list(self.root.rglob("complete.json")))
+
+    def test_first_grid_and_malformed_vectors(self):
+        for payload in ({1: "bad", 2: "bad"}, bytes([1, 2]), {1, 2}):
+            with self.assertRaises(ValueError):
+                scan.numeric_snapshot(payload)
+        with patch.object(self.dev, "position", return_value={-.2: "bad", 0.: "bad"}), self.assertRaises(ExceptionGroup):
+            self.start()
+        for axis in (self.dev.wavelength_nm[:-1], tuple(x+100 for x in self.dev.wavelength_nm)):
+            def wrong(ticket, state, stop):
+                return scan.Frame(ticket, state, axis, [100.]*len(axis))
+            with patch.object(self.dev, "capture", wrong), self.assertRaises(ExceptionGroup):
+                self.start()
+        self.assertFalse(list(self.root.rglob("point-*.json")))
+
+    def test_interrupt_after_commit(self):
+        publish = os.replace
+        def interrupt(temp, path):
+            publish(temp, path)
+            if path.name == "complete.json":
+                raise KeyboardInterrupt()
+        with patch("scan.os.replace", interrupt), self.assertRaises(KeyboardInterrupt):
+            self.start()
+        self.assertEqual(len(list(self.root.rglob("complete.json"))), 1)
+        self.assertFalse(list(self.root.rglob("incomplete.json")))
+
+    def test_unknown_commit_state_preserves_failure(self):
+        write = scan.save
+        def fail(path, data):
+            if path.name == "complete.json":
+                raise OSError("completion write")
+            write(path, data)
+        stat = Path.stat
+        def offline(path, *args, **kwargs):
+            if path.name == "complete.json":
+                raise PermissionError("probe failed")
+            return stat(path, *args, **kwargs)
+        with patch("scan.save", fail), patch.object(Path, "stat", offline):
+            with self.assertRaisesRegex(OSError, "completion write") as err:
+                self.start()
+        self.assertIn("status unknown", err.exception.__notes__[0])
+        self.assertFalse(list(self.root.rglob("incomplete.json")))
+
+    def test_source_change(self):
+        original = self.dev.capture
+        def switched(*args):
+            self.dev.source = "other"
+            return original(*args)
+        with patch.object(self.dev, "capture", switched), self.assertRaises(ExceptionGroup):
+            self.start()
+        self.assertFalse(list(self.root.rglob("point-*.json")))
+        self.assertTrue(self.dev.finished)
+
+    def test_recovery_data_and_disk_failure(self):
+        with chdir(self.root), redirect_stdout(StringIO()):
+            demo.simulate()
+            folder, = Path("lost").iterdir()
+            output = Path("partial-" + folder.name + ".csv")
+            raw = folder / "point-0.json"
+            original = raw.read_bytes()
+            for field in ("gate_index", "counts"):
+                pt = json.loads(original)
+                if field == "counts":
+                    for f in pt["frames"]:
+                        f["counts"] = [2*x for x in f["counts"]]
+                else:
+                    pt[field] = False
+                raw.write_text(json.dumps(pt))
+                with self.assertRaises(ValueError):
+                    demo.recover(folder)
+            raw.write_bytes(b'{"point":999,' + original[1:])
+            with self.assertRaises(ValueError):
+                demo.recover(folder)
+            raw.write_bytes(original)
+            status = folder / "incomplete.json"
+            data = json.loads(status.read_bytes())
+            status.write_text(json.dumps(dict(data, reason=[f"missing spectrum: {folder.name}-5-3 second ON"])))
+            with self.assertRaises(ValueError):
+                demo.recover(folder)
+            status.write_text(json.dumps(data))
+            with patch("demo.csv.writer") as writer, self.assertRaises(OSError):
+                writer.return_value.writerows.side_effect = OSError("disk full")
+                demo.recover(folder)
+            self.assertFalse(output.exists())
+            demo.recover(folder)
+            with self.assertRaises(FileExistsError):
+                demo.recover(folder)
+            self.assertEqual(output.read_bytes(), (folder/"spectra.csv").read_bytes())
+
     def test_invalid_pair(self):
         a = scan.Frame("1", "off", (600.,), (0.,))
         b = replace(a, ticket="2", state="on", counts=(1.,))
         plan = replace(self.plan, pairs=1)
         self.assertEqual(list(scan.reduce_point([a, b], plan)), [None])
+        frames = [replace(a if j % 2 == 0 else b, counts=(v,), ticket=str(j))
+                  for j, v in enumerate((100., 120., 200., 180.))]
+        # Equal weight for each pair. A ratio of sums would give zero.
+        self.assertAlmostEqual(next(scan.reduce_point(frames, self.plan)), .05)
+        self.assertEqual(list(scan.reduce_point(frames[:2] + [a, b], self.plan)), [None])
         with self.assertRaises(ValueError):
             list(scan.reduce_point([a], plan))
 

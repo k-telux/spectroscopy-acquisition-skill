@@ -11,6 +11,9 @@ Use a synthetic acquisition first. Inject faults at the boundary used by product
 | Failure of one shutdown action during Stop | Other independent recovery actions attempted. Cleanup error visible and new commands blocked. |
 | Wrong directory, stale frame, phase slip, corrupt/truncated payload or shifted wavelength grid | No accepted point or successful summary from the bad batch. |
 | Storage full on raw, table or final marker | Check raw retention and incomplete state. Simulate a restart and verify recovery without device actions. |
+| Cancel during a manual read with an output already enabled | Verify the promised stop action occurs even if the command finishes later. Check each output independently. |
+| Reference changed after confirmation or reconnection after lost motor counts | No command to a new absolute position. Require new confirmation after reference verification. |
+| Missing samples between valid repeats | Compare the running result and recovered table with an independent calculation and a per-cell valid count. |
 | Repeated initialization, manual command after completion, failed next scan | No stale listeners, duplicate sessions, stale banner or changed units on prior plots. |
 | GUI | Trigger actions with clicks and keyboard. Capture rendered results and check axes, units, flags, current vs previous runs and error controls. |
 | Package | Test clean install, upgrade and uninstall in a disposable environment. Bound deletion to owned paths and preserve unrelated files. |

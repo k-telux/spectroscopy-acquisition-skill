@@ -22,7 +22,7 @@ Build the smallest working acquisition slice around the experiment's **unit of v
 
 ## Starting a new program
 
-For a new Python project, copy [scan.py](assets/scan.py) and [test_scan.py](assets/test_scan.py) into an empty development directory. For other languages use the same behavioral tests. Run from that directory with Python 3.11+ using the standard library only.
+For a new Python project, copy [scan.py](assets/scan.py), [demo.py](assets/demo.py) and [test_scan.py](assets/test_scan.py) into an empty development directory. For other languages use the same behavioral tests. Run from that directory with Python 3.11+ using the standard library only.
 
 ```sh
 python -B test_scan.py -v
@@ -30,8 +30,8 @@ python -B scan.py --mode cw --out sim-runs
 python -B scan.py --mode paired --outer delay --out sim-runs
 ```
 
-The starter models a synchronous synthetic bench. `pairs` counts repeated frames in CW and repeated OFF/ON pairs in paired mode. `delay_ps=(0.0,)` is a placeholder for CW, with no delay device implied. `Bench` is a port to adapt, `Simulated` is the only implementation. Keep dry runs unable to load real drivers. For a live application add bounded I/O, resource ownership, lab-specific readback and shutdown, validated calibration, and independent physical acceptance. Report unsupported operations explicitly.
+The starter models a synchronous synthetic bench. `pairs` counts repeated frames in CW and repeated OFF/ON pairs in paired mode. `delay_ps=(0.0,)` is a placeholder for CW, with no delay device implied. `Bench` is a port to adapt, `Simulated` is the only implementation. Adapters declare a stable ASCII source identifier and the calibrated wavelength grid before the first sample. Return plain lists or tuples of finite numbers. Preflight and cleanup return None on success and raise on failure. Keep dry runs unable to load real drivers. For a live application add bounded I/O, resource ownership, lab-specific readback and shutdown, validated calibration, and independent physical acceptance. Report unsupported operations explicitly.
 
 Deliver the requested program or audit, the input and output conventions, runnable verification commands, and remaining lab decisions. Use the lab's preferred language for the explanation.
 
-For a three-bias CW scan, delay-first pump-probe and interrupted-run recovery, also copy [demo.py](assets/demo.py). Run it in a scratch directory with assertions enabled, then run the recovery command it prints. The recovery example is limited to its own synthetic fixture. It never resumes hardware.
+For a three-bias CW scan, delay-first pump-probe and interrupted-run recovery, run the demo in a scratch directory with assertions enabled, then run the recovery command it prints. The recovery example is limited to its own synthetic fixture. It never resumes hardware.

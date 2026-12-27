@@ -35,7 +35,11 @@ python -B scan.py --mode paired --outer delay --out sim-runs
 python -B demo.py
 ```
 
+Prefer a disposable working copy. Failure logs may include absolute paths from the local machine. Review and redact diagnostics before sharing them.
+
 The two CLI scans use two synthetic biases. [demo.py](skills/spectroscopy-acquisition/assets/demo.py) uses three, puts delay on the outer loop for paired acquisition, then injects a missing ON frame at point 6 of 12. Run the recovery command it prints. Expect five committed points and no automatic restart. This exercise verifies this particular synthetic dataset. Do not apply the fixture recovery script to experimental data.
+
+Recovery requires a local filesystem supporting hard links. It publishes a complete CSV without replacing an existing one. A failed write can be retried. Quarantine contradictory completion and failure markers.
 
 | In a run folder | Meaning |
 | --- | --- |
